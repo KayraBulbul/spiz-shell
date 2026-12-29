@@ -2,10 +2,11 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 
 main :: proc() {
 	for {
-    free_all(context.temp_allocator)
+		free_all(context.temp_allocator)
 		fmt.print("spiz-shell $ ")
 
 		buf: [256]byte
@@ -14,8 +15,11 @@ main :: proc() {
 			break
 		}
 
-		tokens := tokenise(buf[:n])
-		defer delete(tokens)
+		tokens, token_err := tokenise(buf[:n])
+		if token_err != .OK {
+			fmt.eprintf("error: while tokenising: %v\n", token_err)
+			continue
+		}
 
 		if len(tokens) == 0 {
 			continue
@@ -30,28 +34,66 @@ main :: proc() {
 	}
 }
 
-tokenise :: proc(input: []byte) -> [dynamic]string {
-	tokens: [dynamic]string
+TokenState :: enum {
+	Unquoted,
+	DoubleQuotes,
+	SingleQuotes,
+}
+
+TokenError :: enum {
+	OK,
+	UNCLOSED_QUOTES,
+}
+
+tokenise :: proc(input: []byte) -> ([dynamic]string, TokenError) {
+	tokens := make([dynamic]string, context.temp_allocator)
 	in_token := false
-	start := 0
+	state: TokenState = .Unquoted
+	str: string
 
 	for b, i in input {
-		if is_space(b) {
-			if in_token {
-				append(&tokens, string(input[start:i]))
-				in_token = false
+		switch state {
+		case .Unquoted:
+			if is_space(b) {
+				if in_token {
+					append(&tokens, str)
+					str = ""
+					in_token = false
+				}
+			} else if b == '"' {
+				in_token = true
+				state = .DoubleQuotes
+			} else if b == '\'' {
+				in_token = true
+				state = .SingleQuotes
+			} else {
+				in_token = true
+				str = strings.concatenate({str, string(input[i:i + 1])}, context.temp_allocator)
 			}
-		} else if !in_token {
-			in_token = true
-			start = i
+		case .DoubleQuotes:
+			if b == '"' {
+				state = .Unquoted
+			} else {
+				str = strings.concatenate({str, string(input[i:i + 1])}, context.temp_allocator)
+			}
+		case .SingleQuotes:
+			if b == '\'' {
+				state = .Unquoted
+			} else {
+				str = strings.concatenate({str, string(input[i:i + 1])}, context.temp_allocator)
+			}
 		}
 	}
 
-	if in_token {
-		append(&tokens, string(input[start:]))
+	if state == .Unquoted {
+    if in_token {
+      append(&tokens, str)
+    }
+  } else {
+		return {}, .UNCLOSED_QUOTES
 	}
 
-	return tokens
+	return tokens, .OK
 }
 
 is_space :: proc(b: byte) -> bool {
