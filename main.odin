@@ -5,6 +5,7 @@ import "core:os"
 
 main :: proc() {
 	for {
+    free_all(context.temp_allocator)
 		fmt.print("spiz-shell $ ")
 
 		buf: [256]byte
