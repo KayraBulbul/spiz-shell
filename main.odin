@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/posix"
 
 main :: proc() {
 	for {
@@ -28,6 +29,23 @@ main :: proc() {
 		command, found := find_builtin(tokens[0])
 		if found {
 			command.procedure(tokens[1:])
+		} else if command_path, found := find_in_path(tokens[0], context.temp_allocator); found {
+			pid := posix.fork()
+			switch pid {
+			case -1:
+				fmt.eprint("error: while forking")
+			case 0:
+				args := make([dynamic]cstring, context.temp_allocator)
+				for token in tokens {
+					append(&args, strings.clone_to_cstring(token))
+				}
+				append(&args, nil)
+				posix.execv(strings.clone_to_cstring(command_path), raw_data(args))
+                fmt.eprintf("error: couldn't execute command: %s", tokens[0])
+                posix._exit(126)
+			case:
+                posix.waitpid(pid, nil, {})
+			}
 		} else {
 			fmt.printf("%s: command not found\n", tokens[0])
 		}
@@ -86,10 +104,10 @@ tokenise :: proc(input: []byte) -> ([dynamic]string, TokenError) {
 	}
 
 	if state == .Unquoted {
-    if in_token {
-      append(&tokens, str)
-    }
-  } else {
+		if in_token {
+			append(&tokens, str)
+		}
+	} else {
 		return {}, .UNCLOSED_QUOTES
 	}
 
