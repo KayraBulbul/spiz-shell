@@ -1,11 +1,14 @@
 package main
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
 
 main :: proc() {
+	allocator := context.temp_allocator
+
 	for {
 		free_all(context.temp_allocator)
 		fmt.print("spiz-shell $ ")
@@ -16,7 +19,7 @@ main :: proc() {
 			break
 		}
 
-		tokens, token_err := tokenise(buf[:n])
+		tokens, token_err := tokenise(buf[:n], allocator)
 		if token_err != .OK {
 			fmt.eprintf("error: while tokenising: %v\n", token_err)
 			continue
@@ -29,22 +32,26 @@ main :: proc() {
 		command, found := find_builtin(tokens[0])
 		if found {
 			command.procedure(tokens[1:])
-		} else if command_path, found := find_in_path(tokens[0], context.temp_allocator); found {
+		} else if command_path, found := find_in_path(tokens[0], allocator); found {
 			pid := posix.fork()
 			switch pid {
 			case -1:
-				fmt.eprint("error: while forking")
+				fmt.eprint("error: while forking\n")
 			case 0:
-				args := make([dynamic]cstring, context.temp_allocator)
+				args := make([dynamic]cstring, allocator)
 				for token in tokens {
-					append(&args, strings.clone_to_cstring(token))
+					append(&args, strings.clone_to_cstring(token, allocator))
 				}
 				append(&args, nil)
-				posix.execv(strings.clone_to_cstring(command_path), raw_data(args))
-                fmt.eprintf("error: couldn't execute command: %s", tokens[0])
-                posix._exit(126)
+				posix.execv(strings.clone_to_cstring(command_path, allocator), raw_data(args))
+				fmt.eprintf(
+					"error: couldn't execute command %s: %v\n",
+					tokens[0],
+					posix.strerror(posix.errno()),
+				)
+				posix._exit(126)
 			case:
-                posix.waitpid(pid, nil, {})
+				posix.waitpid(pid, nil, {})
 			}
 		} else {
 			fmt.printf("%s: command not found\n", tokens[0])
@@ -63,8 +70,8 @@ TokenError :: enum {
 	UNCLOSED_QUOTES,
 }
 
-tokenise :: proc(input: []byte) -> ([dynamic]string, TokenError) {
-	tokens := make([dynamic]string, context.temp_allocator)
+tokenise :: proc(input: []byte, allocator: runtime.Allocator) -> ([dynamic]string, TokenError) {
+	tokens := make([dynamic]string, allocator)
 	in_token := false
 	state: TokenState = .Unquoted
 	str: string
@@ -86,19 +93,19 @@ tokenise :: proc(input: []byte) -> ([dynamic]string, TokenError) {
 				state = .SingleQuotes
 			} else {
 				in_token = true
-				str = strings.concatenate({str, string(input[i:i + 1])}, context.temp_allocator)
+				str = strings.concatenate({str, string(input[i:i + 1])}, allocator)
 			}
 		case .DoubleQuotes:
 			if b == '"' {
 				state = .Unquoted
 			} else {
-				str = strings.concatenate({str, string(input[i:i + 1])}, context.temp_allocator)
+				str = strings.concatenate({str, string(input[i:i + 1])}, allocator)
 			}
 		case .SingleQuotes:
 			if b == '\'' {
 				state = .Unquoted
 			} else {
-				str = strings.concatenate({str, string(input[i:i + 1])}, context.temp_allocator)
+				str = strings.concatenate({str, string(input[i:i + 1])}, allocator)
 			}
 		}
 	}
